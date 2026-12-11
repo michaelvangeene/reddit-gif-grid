@@ -497,3 +497,37 @@ h1, h2, h3, h4, h5, h6 {
     height: 10vw;
   }
 }
+
+.feed-switcher {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(18rem, calc(100% - 3rem));
+  margin: 0 1.5rem 1.5rem;
+  padding: 4px;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+}
+
+.feed-switcher a {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 999px;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  touch-action: manipulation;
+}
+
+.feed-switcher a[aria-current="page"] {
+  background: #e8e8ec;
+  color: #141416;
+}
+
+.feed-switcher a:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}

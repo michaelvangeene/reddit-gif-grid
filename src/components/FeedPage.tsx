@@ -11,13 +11,17 @@ export default async function FeedPage({ source }: { source: ListingSource }) {
   return (
     <main className="container" style={{ paddingTop: '2rem', paddingBottom: '4rem' }}>
 
+      <nav className="feed-switcher" aria-label="Reddit feed">
+        <Link href="/" prefetch={false} aria-current={saved ? undefined : "page"}>Upvotes</Link>
+        <Link href="/saved" prefetch={false} aria-current={saved ? "page" : undefined}>Saved</Link>
+      </nav>
+
       {session ? (
         <div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem', padding: '0 1.5rem' }}>
             <div>
               <h1 style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>{saved ? "Your Saved GIFs" : "Your Upvoted GIFs"}</h1>
               <p style={{ color: '#aaa' }}>Logged in as {session.user?.name}</p>
-              <Link href={saved ? "/" : "/saved"}>{saved ? "Bekijk upvotes" : "Bekijk saved"}</Link>
             </div>
 
             <form
