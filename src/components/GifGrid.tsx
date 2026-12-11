@@ -9,10 +9,13 @@ import GridVideo from "./GridVideo";
 import { redgifsId } from "../lib/redgifs";
 import { collectListing, shuffled } from "../lib/randomize-listing";
 
+import { linkPosts, listingUrl, nextMediaPage, type ListingSource } from "../lib/reddit-listing";
+
 const SpatialGallery = dynamic(() => import("./SpatialGallery"), { ssr: false });
 
 interface GifGridProps {
   accessToken: string;
+  source: ListingSource;
 }
 
 interface RedditPost {
@@ -38,7 +41,8 @@ function isSupportedMedia(post: RedditPost): boolean {
 
 }
 
-export default function GifGrid({ accessToken }: GifGridProps) {
+export default function GifGrid({ accessToken, source }: GifGridProps) {
+  const sourceLabel = source === "saved" ? "opgeslagen posts" : "upvotes";
   const [spatialItems, setSpatialItems] = useState<SpatialMedia[] | null>(null);
   const closeSpatial = useCallback(() => setSpatialItems(null), []);
   const [randomizingAll, setRandomizingAll] = useState(false);
@@ -122,32 +126,29 @@ export default function GifGrid({ accessToken }: GifGridProps) {
     }
   };
 
-  const fetchUpvoted = useCallback(async (user: string, afterParam: string | null = null) => {
+  const fetchPosts = useCallback(async (user: string, cursor: string | null = null) => {
     try {
-      const url = `https://oauth.reddit.com/user/${user}/upvoted?limit=50${afterParam ? `&after=${afterParam}` : ''}`;
-      const res = await fetch(url, {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      });
-      
-      if (!res.ok) throw new Error("Failed to fetch upvoted posts");
-      const data = await res.json();
-      
-      setAfter(data.data.after);
-      
-      // Filter for GIFs and Videos
-      const filteredPosts = data.data.children
-        .map((child: { data: RedditPost }) => child.data)
-        .filter(isSupportedMedia);
+      const page = await nextMediaPage(async (after) => {
+        const res = await fetch(listingUrl(source, user, 50, after), {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          cache: "no-store",
+        });
 
-      return filteredPosts;
+        if (!res.ok) throw new Error("Failed to fetch posts");
+        const data = await res.json();
+        return {
+          items: linkPosts<RedditPost>(data.data?.children).filter(isSupportedMedia),
+          after: data.data.after || null,
+        };
+      }, cursor);
+      setAfter(page.after);
+      return page.items;
     } catch (err) {
       console.error(err);
       setError("Failed to fetch posts");
       return [];
     }
-  }, [accessToken]);
+  }, [accessToken, source]);
 
   useEffect(() => {
     let mounted = true;
@@ -156,7 +157,7 @@ export default function GifGrid({ accessToken }: GifGridProps) {
       setLoading(true);
       const user = await fetchUsername();
       if (user && mounted) {
-        const initialPosts = await fetchUpvoted(user);
+        const initialPosts = await fetchPosts(user);
         if (mounted) setPosts(initialPosts);
       }
       if (mounted) setLoading(false);
@@ -164,7 +165,7 @@ export default function GifGrid({ accessToken }: GifGridProps) {
 
     init();
     return () => { mounted = false; };
-  }, [accessToken, fetchUpvoted]);
+  }, [accessToken, fetchPosts]);
 
   const loadMore = async () => {
     if (loadingMoreRef.current || randomizeControllerRef.current) return;
@@ -180,7 +181,7 @@ export default function GifGrid({ accessToken }: GifGridProps) {
     loadingMoreRef.current = true;
     setLoadingMore(true);
     
-    const morePosts = await fetchUpvoted(username, after);
+    const morePosts = await fetchPosts(username, after);
     
     setPosts(prev => {
       // Deduplicate posts just in case Reddit returns overlapping pages
@@ -211,26 +212,24 @@ export default function GifGrid({ accessToken }: GifGridProps) {
     setScrollSpeed(0);
     try {
       const allPosts = await collectListing<RedditPost>(async (cursor, signal) => {
-        const query = new URLSearchParams({ limit: "100", raw_json: "1" });
-        if (cursor) query.set("after", cursor);
-        const response = await fetch(`https://oauth.reddit.com/user/${encodeURIComponent(username)}/upvoted?${query}`, {
-          headers: { Authorization: `Bearer ${accessToken}` }, signal,
+        const response = await fetch(listingUrl(source, username, 100, cursor), {
+          headers: { Authorization: `Bearer ${accessToken}` }, signal, cache: "no-store",
         });
         if (!response.ok) {
           throw new Error(response.status === 429
             ? "Reddit vraagt om even te wachten. Probeer het straks opnieuw."
-            : "De upvotes konden niet worden opgehaald. Probeer opnieuw of log opnieuw in.");
+            : `De ${sourceLabel} konden niet worden opgehaald. Probeer opnieuw of log opnieuw in.`);
         }
         const result = await response.json();
         if (!Array.isArray(result.data?.children)) throw new Error("Reddit gaf een ongeldige lijst terug.");
         return {
-          items: result.data.children.map((child: { data: RedditPost }) => child.data),
+          items: linkPosts<RedditPost>(result.data.children),
           after: result.data.after || null,
         };
       }, controller.signal, setScannedCount);
       const pool = shuffled(allPosts.filter(isSupportedMedia));
       if (pool.length === 0) {
-        setRandomizeMessage("Geen video's gevonden in de beschikbare upvotes.");
+        setRandomizeMessage(`Geen video's gevonden in de beschikbare ${sourceLabel}.`);
         return;
       }
       // Shuffle the full pool before slicing: old and middle pages have equal chances.
@@ -239,7 +238,7 @@ export default function GifGrid({ accessToken }: GifGridProps) {
       setPosts(pool.slice(0, 50));
       setAfter(null);
       afterRef.current = null;
-      setRandomizeMessage(`${pool.length} video's geschud uit ${allPosts.length} beschikbare upvotes. Oudere upvotes kunnen buiten Reddits bereik vallen.`);
+      setRandomizeMessage(`${pool.length} video's geschud uit ${allPosts.length} beschikbare ${sourceLabel}. Oudere items kunnen buiten Reddits bereik vallen.`);
       return pool;
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -362,7 +361,7 @@ export default function GifGrid({ accessToken }: GifGridProps) {
     return (
       <div className="empty-state">
         <h2>No GIFs found</h2>
-        <p>We couldn&apos;t find any GIFs or videos in your recent upvotes.</p>
+        <p>We couldn&apos;t find any GIFs or videos in your {source === "saved" ? "saved posts" : "recent upvotes"}.</p>
       </div>
     );
   }
@@ -483,7 +482,7 @@ export default function GifGrid({ accessToken }: GifGridProps) {
       >
         {(showButtons || randomizingAll) && (randomizingAll || randomizeMessage || soundBlocked) && (
           <div className="floating-feedback" role="status" aria-live="polite">
-            {randomizingAll ? `Upvotes ophalen: ${scannedCount}` : randomizeMessage}
+            {randomizingAll ? `Ophalen uit ${sourceLabel}: ${scannedCount}` : randomizeMessage}
             {soundBlocked && <span>Je browser blokkeert geluid. Klik op de luidspreker bij de video.</span>}
           </div>
         )}
@@ -512,7 +511,7 @@ export default function GifGrid({ accessToken }: GifGridProps) {
             className="floating-btn floating-shuffle-all"
             type="button"
             aria-label="Randomize hele lijst"
-            title="Randomize alle bereikbare upvotes"
+            title={`Randomize alle bereikbare ${sourceLabel}`}
             onClick={randomizeAll}
             disabled={randomizingAll || loadingMore}
           >
